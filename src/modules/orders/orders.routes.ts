@@ -1,0 +1,10 @@
+import { Router } from "express";
+import { authMiddleware } from "../../middlewares/auth.middleware";
+import { cancelOwnOrderController, checkoutController, getOrderController, listOrdersController } from "./orders.controller";
+const router = Router();
+router.use(authMiddleware);
+router.post("/checkout", checkoutController);
+router.get("/", listOrdersController);
+router.patch("/:id/cancel", cancelOwnOrderController);
+router.get("/:id", getOrderController);
+export default router;

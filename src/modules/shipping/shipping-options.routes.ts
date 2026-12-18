@@ -1,0 +1,11 @@
+import { Router } from "express";
+import { authMiddleware } from "../../middlewares/auth.middleware";
+import { authorizeRoles } from "../../middlewares/role.middleware";
+import { createFreightOptionController, deleteFreightOptionController, listFreightOptionsController, updateFreightOptionController } from "./shipping-options.controller";
+const router = Router();
+router.get("/", listFreightOptionsController);
+router.get("/admin", authMiddleware, authorizeRoles("ADMIN"), listFreightOptionsController);
+router.post("/", authMiddleware, authorizeRoles("ADMIN"), createFreightOptionController);
+router.patch("/:id", authMiddleware, authorizeRoles("ADMIN"), updateFreightOptionController);
+router.delete("/:id", authMiddleware, authorizeRoles("ADMIN"), deleteFreightOptionController);
+export default router;

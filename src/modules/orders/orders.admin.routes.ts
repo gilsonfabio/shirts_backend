@@ -1,0 +1,10 @@
+import { Router } from "express";
+import { authMiddleware } from "../../middlewares/auth.middleware";
+import { authorizeRoles } from "../../middlewares/role.middleware";
+import { adminGetOrderController, adminListOrdersController, adminUpdateOrderStatusController } from "./orders.admin.controller";
+const router = Router();
+router.use(authMiddleware, authorizeRoles("ADMIN"));
+router.get("/", adminListOrdersController);
+router.get("/:id", adminGetOrderController);
+router.patch("/:id/status", adminUpdateOrderStatusController);
+export default router;
