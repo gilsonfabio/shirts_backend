@@ -1,213 +1,223 @@
-
 import type { Request, Response, NextFunction } from "express";
 
 import {
   createProductImageSchema,
+  uploadProductImagesSchema,
   updateProductImageSchema,
   listProductImagesSchema,
 } from "./product-images.validator";
 
 import {
   createProductImage,
+  uploadProductImages,
   listProductImages,
   getProductImageById,
   updateProductImage,
   deleteProductImage,
 } from "./product-images.service";
 
-// ======================================================
-// CRIAR IMAGEM DO PRODUTO
-// ======================================================
-
 export async function createProductImageController(
-  req: Request,
-  res: Response,
+  request: Request,
+  response: Response,
   next: NextFunction,
-): Promise<void> {
+) {
   try {
-    const validation = createProductImageSchema.safeParse(req.body);
+    const validation = createProductImageSchema.safeParse(request.body);
 
     if (!validation.success) {
-      res.status(422).json({
+      return response.status(422).json({
         success: false,
-        message: "Dados da imagem inválidos.",
-        errors: validation.error.flatten().fieldErrors,
+        message: "Dados inválidos para cadastro da imagem.",
+        errors: validation.error.issues,
       });
-      return;
     }
 
     const image = await createProductImage(validation.data);
 
-    res.status(201).json({
+    return response.status(201).json({
       success: true,
-      data: { imagem: image },
+      data: {
+        imagem: image,
+      },
     });
   } catch (error) {
-    next(error);
+    return next(error);
   }
 }
 
-// ======================================================
-// LISTAGEM PÚBLICA
-// Somente imagens ativas
-// ======================================================
-
-export async function listProductImagesController(
-  req: Request,
-  res: Response,
+export async function uploadProductImagesController(
+  request: Request,
+  response: Response,
   next: NextFunction,
-): Promise<void> {
+) {
   try {
-    const validation = listProductImagesSchema.safeParse(req.query);
+    const validation = uploadProductImagesSchema.safeParse(request.body);
 
     if (!validation.success) {
-      res.status(422).json({
+      return response.status(422).json({
         success: false,
-        message: "Filtros de imagens inválidos.",
-        errors: validation.error.flatten().fieldErrors,
+        message: "Dados inválidos para envio das imagens.",
+        errors: validation.error.issues,
       });
-      return;
+    }
+
+    const files = (request.files as Express.Multer.File[] | undefined) ?? [];
+
+    if (files.length === 0) {
+      return response.status(422).json({
+        success: false,
+        message: "Selecione ao menos uma imagem para enviar.",
+      });
+    }
+
+    const result = await uploadProductImages(files, validation.data);
+
+    return response.status(201).json({
+      success: true,
+      data: result,
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+export async function listProductImagesController(
+  request: Request,
+  response: Response,
+  next: NextFunction,
+) {
+  try {
+    const validation = listProductImagesSchema.safeParse(request.query);
+
+    if (!validation.success) {
+      return response.status(422).json({
+        success: false,
+        message: "Parâmetros inválidos para consulta das imagens.",
+        errors: validation.error.issues,
+      });
     }
 
     const result = await listProductImages(validation.data);
 
-    res.status(200).json({
+    return response.status(200).json({
       success: true,
       data: result,
     });
   } catch (error) {
-    next(error);
+    return next(error);
   }
 }
 
-// ======================================================
-// LISTAGEM ADMINISTRATIVA
-// Inclui imagens ativas e inativas
-// ======================================================
-
 export async function listAdminProductImagesController(
-  req: Request,
-  res: Response,
+  request: Request,
+  response: Response,
   next: NextFunction,
-): Promise<void> {
+) {
   try {
-    const validation = listProductImagesSchema.safeParse(req.query);
+    const validation = listProductImagesSchema.safeParse(request.query);
 
     if (!validation.success) {
-      res.status(422).json({
+      return response.status(422).json({
         success: false,
-        message: "Filtros de imagens inválidos.",
-        errors: validation.error.flatten().fieldErrors,
+        message: "Parâmetros inválidos para consulta das imagens.",
+        errors: validation.error.issues,
       });
-      return;
     }
 
     const result = await listProductImages(validation.data, true);
 
-    res.status(200).json({
+    return response.status(200).json({
       success: true,
       data: result,
     });
   } catch (error) {
-    next(error);
+    return next(error);
   }
 }
-
-// ======================================================
-// CONSULTAR IMAGEM PÚBLICA POR ID
-// ======================================================
 
 export async function getProductImageByIdController(
-  req: Request,
-  res: Response,
+  request: Request,
+  response: Response,
   next: NextFunction,
-): Promise<void> {
+) {
   try {
-    const image = await getProductImageById(req.params.id);
+    const image = await getProductImageById(request.params.id);
 
-    res.status(200).json({
+    return response.status(200).json({
       success: true,
-      data: { imagem: image },
+      data: {
+        imagem: image,
+      },
     });
   } catch (error) {
-    next(error);
+    return next(error);
   }
 }
-
-// ======================================================
-// CONSULTAR IMAGEM ADMINISTRATIVA POR ID
-// Inclui imagens inativas
-// ======================================================
 
 export async function getAdminProductImageByIdController(
-  req: Request,
-  res: Response,
+  request: Request,
+  response: Response,
   next: NextFunction,
-): Promise<void> {
+) {
   try {
-    const image = await getProductImageById(req.params.id, true);
+    const image = await getProductImageById(request.params.id, true);
 
-    res.status(200).json({
+    return response.status(200).json({
       success: true,
-      data: { imagem: image },
+      data: {
+        imagem: image,
+      },
     });
   } catch (error) {
-    next(error);
+    return next(error);
   }
 }
 
-// ======================================================
-// ATUALIZAR IMAGEM
-// ======================================================
-
 export async function updateProductImageController(
-  req: Request,
-  res: Response,
+  request: Request,
+  response: Response,
   next: NextFunction,
-): Promise<void> {
+) {
   try {
-    const validation = updateProductImageSchema.safeParse(req.body);
+    const validation = updateProductImageSchema.safeParse(request.body);
 
     if (!validation.success) {
-      res.status(422).json({
+      return response.status(422).json({
         success: false,
-        message: "Dados para atualização da imagem inválidos.",
-        errors: validation.error.flatten().fieldErrors,
+        message: "Dados inválidos para atualização da imagem.",
+        errors: validation.error.issues,
       });
-      return;
     }
 
     const image = await updateProductImage(
-      req.params.id,
+      request.params.id,
       validation.data,
     );
 
-    res.status(200).json({
+    return response.status(200).json({
       success: true,
-      data: { imagem: image },
+      data: {
+        imagem: image,
+      },
     });
   } catch (error) {
-    next(error);
+    return next(error);
   }
 }
 
-// ======================================================
-// REMOVER IMAGEM (SOFT DELETE)
-// ======================================================
-
 export async function deleteProductImageController(
-  req: Request,
-  res: Response,
+  request: Request,
+  response: Response,
   next: NextFunction,
-): Promise<void> {
+) {
   try {
-    const result = await deleteProductImage(req.params.id);
+    await deleteProductImage(request.params.id);
 
-    res.status(200).json({
+    return response.status(200).json({
       success: true,
-      data: result,
+      message: "Imagem removida com sucesso.",
     });
   } catch (error) {
-    next(error);
+    return next(error);
   }
 }

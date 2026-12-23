@@ -1,7 +1,11 @@
-
 import { randomUUID } from "crypto";
+import { Readable } from "stream";
+
+import type { Knex } from "knex";
 
 import db from "../../config/database";
+import cloudinary from "../../config/cloudinary";
+import { env } from "../../config/env";
 
 import type {
   CreateProductImageInput,
@@ -13,12 +17,21 @@ const TABLE = "sh_produto_imagens";
 const PRODUCTS_TABLE = "sh_produtos";
 const VARIATIONS_TABLE = "sh_produto_variacoes";
 
+const ALLOWED_MIME_TYPES = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/avif",
+];
+
 type ProductImageRecord = {
   id: string;
   produto_id: string;
   variacao_id: string | null;
   url: string;
   caminho: string | null;
+  public_id: string | null;
+  resource_type: string;
   texto_alternativo: string | null;
   ordem: number;
   principal: boolean | number;
@@ -26,6 +39,21 @@ type ProductImageRecord = {
   created_at: Date;
   updated_at: Date;
   deleted_at: Date | null;
+};
+
+type UploadedCloudinaryImage = {
+  url: string;
+  public_id: string;
+  resource_type: string;
+  caminho: string;
+};
+
+export type UploadProductImagesInput = {
+  produto_id: string;
+  variacao_id?: string | null;
+  texto_alternativo?: string | null;
+  ordem?: number;
+  principal?: boolean;
 };
 
 function normalizeImage(image: ProductImageRecord) {
@@ -37,9 +65,11 @@ function normalizeImage(image: ProductImageRecord) {
   };
 }
 
-async function ensureProductAvailable(
-  produtoId: string,
-): Promise<void> {
+// ==========================================
+// PRODUTOS E VARIAÇÕES
+// ==========================================
+
+async function getAvailableProduct(produtoId: string) {
   const product = await db(PRODUCTS_TABLE)
     .where({ id: produtoId })
     .whereNull("deleted_at")
@@ -48,6 +78,14 @@ async function ensureProductAvailable(
   if (!product || !product.ativo) {
     throw new Error("Produto não encontrado ou inativo.");
   }
+
+  return product;
+}
+
+async function ensureProductAvailable(
+  produtoId: string,
+): Promise<void> {
+  await getAvailableProduct(produtoId);
 }
 
 async function ensureVariationBelongsToProduct(
@@ -68,6 +106,10 @@ async function ensureVariationBelongsToProduct(
     );
   }
 }
+
+// ==========================================
+// IMAGENS
+// ==========================================
 
 async function ensureImageExists(
   id: string,
@@ -108,6 +150,198 @@ async function setPrimaryImage(
     });
 }
 
+// ==========================================
+// CLOUDINARY
+// ==========================================
+
+function sanitizeFolderName(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+async function uploadToCloudinary(
+  buffer: Buffer,
+  folder: string,
+  publicId: string,
+): Promise<UploadedCloudinaryImage> {
+  return new Promise((resolve, reject) => {
+    const uploadStream = cloudinary.uploader.upload_stream(
+      {
+        folder,
+        public_id: publicId,
+        resource_type: "image",
+        overwrite: false,
+        unique_filename: false,
+      },
+      (error, result) => {
+        if (error) {
+          reject(
+            new Error(
+              `Cloudinary: ${error.message || "Falha no upload da imagem."}`,
+            ),
+          );
+          return;
+        }
+
+        if (!result) {
+          reject(
+            new Error("Cloudinary: Nenhum resultado retornado pelo upload."),
+          );
+          return;
+        }
+
+        resolve({
+          url: result.secure_url,
+          public_id: result.public_id,
+          resource_type: result.resource_type,
+          caminho: folder,
+        });
+      },
+    );
+
+    Readable.from(buffer).pipe(uploadStream);
+  });
+}
+
+async function removeCloudinaryImages(
+  images: UploadedCloudinaryImage[],
+): Promise<void> {
+  await Promise.allSettled(
+    images.map((image) =>
+      cloudinary.uploader.destroy(image.public_id, {
+        resource_type: image.resource_type as "image",
+      }),
+    ),
+  );
+}
+
+// ==========================================
+// UPLOAD DE IMAGENS DO PRODUTO
+// ==========================================
+
+export async function uploadProductImages(
+  files: Express.Multer.File[],
+  input: UploadProductImagesInput,
+) {
+  if (!files?.length) {
+    throw new Error("Nenhum arquivo foi enviado.");
+  }
+
+  if (files.length > 10) {
+    throw new Error(
+      "A quantidade de arquivos enviados excede o limite permitido.",
+    );
+  }
+
+  for (const file of files) {
+    if (!ALLOWED_MIME_TYPES.includes(file.mimetype)) {
+      throw new Error("Formato de imagem não permitido.");
+    }
+
+    if (!file.buffer || file.buffer.length === 0) {
+      throw new Error("O arquivo enviado não é uma imagem válida.");
+    }
+  }
+
+  const product = await getAvailableProduct(input.produto_id);
+
+  if (input.variacao_id) {
+    await ensureVariationBelongsToProduct(
+      input.variacao_id,
+      input.produto_id,
+    );
+  }
+
+  const slug = sanitizeFolderName(String(product.slug || ""));
+
+  if (!slug) {
+    throw new Error(
+      "Produto não possui um slug válido para armazenar as imagens.",
+    );
+  }
+
+  const folder = `${env.cloudinary.folder}/${slug}`;
+
+  const uploadedImages: UploadedCloudinaryImage[] = [];
+
+  const now = new Date();
+
+  try {
+    // Envia os arquivos para o Cloudinary.
+    // O upload sequencial facilita a limpeza em caso de falha.
+
+    for (const file of files) {
+      const publicId = randomUUID();
+
+      const uploaded = await uploadToCloudinary(
+        file.buffer,
+        folder,
+        publicId,
+      );
+
+      uploadedImages.push(uploaded);
+    }
+
+    const imageIds = files.map(() => randomUUID());
+
+    // Registra todas as imagens em uma única transação.
+
+    await db.transaction(async (trx: Knex.Transaction) => {
+      if (input.principal) {
+        await trx(TABLE)
+          .where({ produto_id: input.produto_id })
+          .whereNull("deleted_at")
+          .update({
+            principal: false,
+            updated_at: now,
+          });
+      }
+
+      const records = uploadedImages.map((image, index) => ({
+        id: imageIds[index],
+        produto_id: input.produto_id,
+        variacao_id: input.variacao_id ?? null,
+        url: image.url,
+        caminho: image.caminho,
+        public_id: image.public_id,
+        resource_type: image.resource_type,
+        texto_alternativo: input.texto_alternativo ?? null,
+        ordem: (input.ordem ?? 0) + index,
+        principal: Boolean(input.principal) && index === 0,
+        ativo: true,
+        created_at: now,
+        updated_at: now,
+        deleted_at: null,
+      }));
+
+      await trx(TABLE).insert(records);
+    });
+
+    const imagens = await Promise.all(
+      imageIds.map((id) => getProductImageById(id, true)),
+    );
+
+    return {
+      message: "Imagens enviadas com sucesso.",
+      imagens,
+    };
+  } catch (error) {
+    // Se o banco falhar, remove os arquivos já enviados.
+    await removeCloudinaryImages(uploadedImages);
+
+    throw error;
+  }
+}
+
+// ==========================================
+// CADASTRO MANUAL POR URL
+// ==========================================
+
 export async function createProductImage(
   input: CreateProductImageInput,
 ) {
@@ -145,6 +379,10 @@ export async function createProductImage(
   return getProductImageById(id, true);
 }
 
+// ==========================================
+// LISTAGEM
+// ==========================================
+
 export async function listProductImages(
   filters: ListProductImagesInput,
   includeInactive = false,
@@ -172,11 +410,11 @@ export async function listProductImages(
   if (produto_id) {
     query.where("produto_id", produto_id);
   }
-   
+
   if (produto_ids?.length) {
     query.whereIn("produto_id", produto_ids);
   }
-     
+
   if (variacao_id) {
     query.where("variacao_id", variacao_id);
   }
@@ -213,6 +451,10 @@ export async function listProductImages(
   };
 }
 
+// ==========================================
+// BUSCAR POR ID
+// ==========================================
+
 export async function getProductImageById(
   id: string,
   includeInactive = false,
@@ -233,6 +475,10 @@ export async function getProductImageById(
 
   return normalizeImage(image as ProductImageRecord);
 }
+
+// ==========================================
+// ATUALIZAR
+// ==========================================
 
 export async function updateProductImage(
   id: string,
@@ -303,6 +549,10 @@ export async function updateProductImage(
 
   return getProductImageById(id, true);
 }
+
+// ==========================================
+// EXCLUSÃO LÓGICA
+// ==========================================
 
 export async function deleteProductImage(
   id: string,

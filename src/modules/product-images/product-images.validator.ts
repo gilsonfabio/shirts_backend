@@ -28,6 +28,43 @@ const ordemSchema = z
   .min(0, "A ordem não pode ser negativa.")
   .max(2147483647);
 
+const multipartOrdemSchema = z.preprocess(
+  (value) => {
+    if (value === undefined || value === "") return undefined;
+    if (typeof value === "string") return Number(value);
+    return value;
+  },
+  ordemSchema.optional(),
+);
+
+const multipartBooleanSchema = z.preprocess(
+  (value) => {
+    if (value === undefined || value === "") return undefined;
+
+    if (value === "true") return true;
+    if (value === "false") return false;
+
+    return value;
+  },
+  z.boolean().optional(),
+);
+
+const multipartUuidSchema = z.preprocess(
+  (value) => {
+    if (value === undefined || value === "") return undefined;
+    return value;
+  },
+  uuidSchema.nullable().optional(),
+);
+
+const multipartTextoSchema = z.preprocess(
+  (value) => {
+    if (value === undefined || value === "") return undefined;
+    return value;
+  },
+  textoAlternativoSchema,
+);
+
 export const createProductImageSchema = z
   .object({
     produto_id: uuidSchema,
@@ -38,6 +75,16 @@ export const createProductImageSchema = z
     ordem: ordemSchema.optional(),
     principal: z.boolean().optional(),
     ativo: z.boolean().optional(),
+  })
+  .strict();
+
+export const uploadProductImagesSchema = z
+  .object({
+    produto_id: uuidSchema,
+    variacao_id: multipartUuidSchema,
+    texto_alternativo: multipartTextoSchema,
+    ordem: multipartOrdemSchema,
+    principal: multipartBooleanSchema,
   })
   .strict();
 
@@ -86,17 +133,17 @@ export const listProductImagesSchema = z
     ordem: z.enum(["asc", "desc"]).default("asc"),
   })
   .strict()
-  .refine(
-    (data) => !(data.produto_id && data.produto_ids),
-    {
-      message:
-        "Informe produto_id ou produto_ids, não ambos.",
-      path: ["produto_ids"],
-    },
-  );
+  .refine((data) => !(data.produto_id && data.produto_ids), {
+    message: "Informe produto_id ou produto_ids, não ambos.",
+    path: ["produto_ids"],
+  });
 
 export type CreateProductImageInput = z.infer<
   typeof createProductImageSchema
+>;
+
+export type UploadProductImagesInput = z.infer<
+  typeof uploadProductImagesSchema
 >;
 
 export type UpdateProductImageInput = z.infer<

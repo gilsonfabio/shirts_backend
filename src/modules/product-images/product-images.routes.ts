@@ -1,8 +1,10 @@
-
 import { Router } from "express";
+import type { RequestHandler } from "express";
+import multer from "multer";
 
 import {
   createProductImageController,
+  uploadProductImagesController,
   listProductImagesController,
   listAdminProductImagesController,
   getProductImageByIdController,
@@ -16,11 +18,54 @@ import { authorizeRoles } from "../../middlewares/role.middleware";
 
 const router = Router();
 
-// ======================================================
-// ROTAS ADMINISTRATIVAS
-// ======================================================
+// ==========================================
+// CONFIGURAÇÃO DO UPLOAD
+// ==========================================
 
-// Listar imagens (ativas e inativas)
+const allowedMimeTypes = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/avif",
+];
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+
+  limits: {
+    fileSize: 5 * 1024 * 1024, // 5 MB por arquivo
+    files: 10, // máximo de 10 imagens
+  },
+
+  fileFilter: (_request, file, callback) => {
+    if (!allowedMimeTypes.includes(file.mimetype)) {
+      return callback(
+        new Error("Formato de imagem não permitido."),
+      );
+    }
+
+    return callback(null, true);
+  },
+});
+
+// Compatibilidade entre os tipos do Multer e Express
+const uploadImagesMiddleware =
+  upload.array("imagens", 10) as unknown as RequestHandler;
+
+// ==========================================
+// ROTAS ADMINISTRATIVAS
+// ==========================================
+
+// Upload de imagens para o Cloudinary
+router.post(
+  "/upload",
+  authMiddleware,
+  authorizeRoles("ADMIN"),
+  uploadImagesMiddleware,
+  uploadProductImagesController,
+);
+
+// Listar todas as imagens (admin)
 router.get(
   "/admin",
   authMiddleware,
@@ -28,7 +73,7 @@ router.get(
   listAdminProductImagesController,
 );
 
-// Consultar imagem por ID (inclui inativas)
+// Buscar imagem por ID (admin)
 router.get(
   "/admin/:id",
   authMiddleware,
@@ -36,7 +81,7 @@ router.get(
   getAdminProductImageByIdController,
 );
 
-// Criar imagem
+// Cadastrar imagem por URL
 router.post(
   "/",
   authMiddleware,
@@ -52,7 +97,7 @@ router.patch(
   updateProductImageController,
 );
 
-// Remover imagem (soft delete)
+// Remover imagem (exclusão lógica)
 router.delete(
   "/:id",
   authMiddleware,
@@ -60,14 +105,20 @@ router.delete(
   deleteProductImageController,
 );
 
-// ======================================================
+// ==========================================
 // ROTAS PÚBLICAS
-// ======================================================
+// ==========================================
 
-// Listar imagens ativas
-router.get("/", listProductImagesController);
+// Listar imagens
+router.get(
+  "/",
+  listProductImagesController,
+);
 
-// Consultar imagem ativa por ID
-router.get("/:id", getProductImageByIdController);
+// Buscar imagem por ID
+router.get(
+  "/:id",
+  getProductImageByIdController,
+);
 
 export default router;

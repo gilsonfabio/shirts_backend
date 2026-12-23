@@ -1,6 +1,8 @@
 import { randomUUID } from "crypto";
 
 import db from "../../config/database";
+import cloudinary from "../../config/cloudinary";
+import { env } from "../../config/env";
 
 import type {
   CreateCollectionInput,
@@ -19,6 +21,8 @@ type CollectionRecord = {
   descricao: string | null;
   imagem_capa: string | null;
   banner: string | null;
+  imagem_capa_public_id: string | null;
+  banner_public_id: string | null;
   cor_principal: string | null;
   cor_secundaria: string | null;
   cor_fundo: string | null;
@@ -436,4 +440,202 @@ export async function getCollectionsByProductId(
   return colecoes.map((collection) =>
     normalizeCollection(collection as CollectionRecord),
   );
+}
+
+// ======================================================
+// IMAGENS DAS COLEÇÕES - CLOUDINARY
+// ======================================================
+
+export type CollectionImageSlot = "cover" | "banner";
+
+type UploadedCollectionImage = {
+  url: string;
+  public_id: string;
+};
+
+function uploadCollectionImageToCloudinary(
+  buffer: Buffer,
+  folder: string,
+  publicId: string,
+): Promise<UploadedCollectionImage> {
+  return new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      {
+        folder,
+        public_id: publicId,
+        resource_type: "image",
+        overwrite: false,
+        unique_filename: false,
+      },
+      (error, result) => {
+        if (error) {
+          reject(error);
+          return;
+        }
+
+        if (!result?.secure_url || !result.public_id) {
+          reject(
+            new Error("O Cloudinary não retornou os dados da imagem."),
+          );
+          return;
+        }
+
+        resolve({
+          url: result.secure_url,
+          public_id: result.public_id,
+        });
+      },
+    );
+
+    stream.end(buffer);
+  });
+}
+
+async function destroyCollectionImage(
+  publicId: string,
+): Promise<void> {
+  const result = await cloudinary.uploader.destroy(publicId, {
+    resource_type: "image",
+    invalidate: true,
+  });
+
+  if (
+    result.result !== "ok" &&
+    result.result !== "not found"
+  ) {
+    throw new Error(
+      `Não foi possível excluir a imagem ${publicId} do Cloudinary.`,
+    );
+  }
+}
+
+/**
+ * Envia ou substitui a capa ou o banner de uma coleção.
+ *
+ * A imagem antiga somente é excluída depois da atualização
+ * bem-sucedida no banco de dados.
+ */
+export async function uploadCollectionImage(
+  collectionId: string,
+  slot: CollectionImageSlot,
+  buffer: Buffer,
+) {
+  const collection = await getCollectionById(
+    collectionId,
+    true,
+  );
+
+  const urlColumn =
+    slot === "cover" ? "imagem_capa" : "banner";
+
+  const publicIdColumn =
+    slot === "cover"
+      ? "imagem_capa_public_id"
+      : "banner_public_id";
+
+  const oldPublicId = collection[publicIdColumn];
+
+  const folderName = collection.slug.replace(
+    /[^a-zA-Z0-9_-]/g,
+    "-",
+  );
+
+  const folder =
+    `${env.cloudinary.collectionsFolder}/${folderName}`;
+
+  const publicId = `${slot}-${randomUUID()}`;
+
+  const uploadedImage = await uploadCollectionImageToCloudinary(
+    buffer,
+    folder,
+    publicId,
+  );
+
+  try {
+    await db(TABLE)
+      .where({ id: collectionId })
+      .whereNull("deleted_at")
+      .update({
+        [urlColumn]: uploadedImage.url,
+        [publicIdColumn]: uploadedImage.public_id,
+        updated_at: new Date(),
+      });
+  } catch (error) {
+    // Se o banco falhar, remove a imagem recém-enviada.
+    try {
+      await destroyCollectionImage(uploadedImage.public_id);
+    } catch (cleanupError) {
+      console.error(
+        "Erro ao remover imagem após falha no banco:",
+        cleanupError,
+      );
+    }
+
+    throw error;
+  }
+
+  // Exclui a imagem anterior somente após salvar a nova.
+  if (oldPublicId && oldPublicId !== uploadedImage.public_id) {
+    try {
+      await destroyCollectionImage(oldPublicId);
+    } catch (error) {
+      // A nova imagem já está salva e disponível.
+      // Uma falha de limpeza não invalida a substituição.
+      console.error(
+        "Erro ao excluir imagem anterior do Cloudinary:",
+        error,
+      );
+    }
+  }
+
+  return getCollectionById(collectionId, true);
+}
+
+/**
+ * Remove a capa ou o banner de uma coleção.
+ */
+export async function removeCollectionImage(
+  collectionId: string,
+  slot: CollectionImageSlot,
+) {
+  const collection = await getCollectionById(
+    collectionId,
+    true,
+  );
+
+  const urlColumn =
+    slot === "cover" ? "imagem_capa" : "banner";
+
+  const publicIdColumn =
+    slot === "cover"
+      ? "imagem_capa_public_id"
+      : "banner_public_id";
+
+  const oldPublicId = collection[publicIdColumn];
+
+  await db(TABLE)
+    .where({ id: collectionId })
+    .whereNull("deleted_at")
+    .update({
+      [urlColumn]: null,
+      [publicIdColumn]: null,
+      updated_at: new Date(),
+    });
+
+  if (oldPublicId) {
+    try {
+      await destroyCollectionImage(oldPublicId);
+    } catch (error) {
+      console.error(
+        "Erro ao excluir imagem do Cloudinary:",
+        error,
+      );
+
+      throw new Error(
+        "A imagem foi removida da coleção, mas não foi possível excluí-la do Cloudinary.",
+      );
+    }
+  }
+
+  return getCollectionById(collectionId, true);
 }

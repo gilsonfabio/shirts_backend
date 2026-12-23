@@ -1,3 +1,4 @@
+
 import { z } from "zod";
 
 import type {
@@ -22,6 +23,8 @@ import {
   replaceCollectionProducts,
   getCollectionProducts,
   getCollectionsByProductId,
+  uploadCollectionImage,
+  removeCollectionImage,
 } from "./collections.service";
 
 // ======================================================
@@ -32,6 +35,105 @@ const replaceCollectionProductsSchema = z.object({
   produto_ids: z.array(z.string().uuid())
     .max(1000, "A coleção não pode ter mais de 1000 produtos."),
 }).strict();
+
+// ======================================================
+// UPLOAD DE IMAGENS
+// ======================================================
+
+async function handleCollectionImageUpload(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+  slot: "cover" | "banner",
+): Promise<void> {
+  try {
+    if (!req.file) {
+      res.status(422).json({
+        success: false,
+        message: "Selecione uma imagem para enviar.",
+      });
+      return;
+    }
+
+    const collection = await uploadCollectionImage(
+      req.params.id,
+      slot,
+      req.file.buffer,
+    );
+
+    res.status(200).json({
+      success: true,
+      message:
+        slot === "cover"
+          ? "Imagem de capa atualizada com sucesso."
+          : "Banner atualizado com sucesso.",
+      data: { colecao: collection },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function uploadCollectionCoverController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  await handleCollectionImageUpload(req, res, next, "cover");
+}
+
+export async function uploadCollectionBannerController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  await handleCollectionImageUpload(req, res, next, "banner");
+}
+
+// ======================================================
+// REMOÇÃO DE IMAGENS
+// ======================================================
+
+async function handleCollectionImageRemoval(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+  slot: "cover" | "banner",
+): Promise<void> {
+  try {
+    const collection = await removeCollectionImage(
+      req.params.id,
+      slot,
+    );
+
+    res.status(200).json({
+      success: true,
+      message:
+        slot === "cover"
+          ? "Imagem de capa removida com sucesso."
+          : "Banner removido com sucesso.",
+      data: { colecao: collection },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function removeCollectionCoverController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  await handleCollectionImageRemoval(req, res, next, "cover");
+}
+
+export async function removeCollectionBannerController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  await handleCollectionImageRemoval(req, res, next, "banner");
+}
 
 // ======================================================
 // CRIAR COLEÇÃO
@@ -67,7 +169,6 @@ export async function createCollectionController(
 
 // ======================================================
 // LISTAGEM PÚBLICA
-// Somente coleções ativas e publicadas
 // ======================================================
 
 export async function listCollectionsController(
@@ -100,7 +201,6 @@ export async function listCollectionsController(
 
 // ======================================================
 // LISTAGEM ADMINISTRATIVA
-// Inclui coleções ativas, inativas e não publicadas
 // ======================================================
 
 export async function listAdminCollectionsController(
@@ -175,7 +275,6 @@ export async function getCollectionBySlugController(
 
 // ======================================================
 // CONSULTAR COLEÇÃO ADMINISTRATIVA POR ID
-// Inclui coleções inativas
 // ======================================================
 
 export async function getAdminCollectionByIdController(
@@ -200,7 +299,6 @@ export async function getAdminCollectionByIdController(
 
 // ======================================================
 // CONSULTAR COLEÇÃO ADMINISTRATIVA POR SLUG
-// Inclui coleções inativas
 // ======================================================
 
 export async function getAdminCollectionBySlugController(
@@ -343,7 +441,6 @@ export async function getCollectionProductsController(
 
 // ======================================================
 // LISTAR PRODUTOS ADMINISTRATIVOS DE UMA COLEÇÃO
-// Inclui produtos inativos
 // ======================================================
 
 export async function getAdminCollectionProductsController(
@@ -368,7 +465,6 @@ export async function getAdminCollectionProductsController(
 
 // ======================================================
 // RECUPERAR COLEÇÕES DE UM PRODUTO
-// Preserva o contexto visual da coleção
 // ======================================================
 
 export async function getCollectionsByProductIdController(

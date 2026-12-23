@@ -8,9 +8,11 @@ interface TokenPayload extends JwtPayload {
   sub: string;
 }
 
+const ADMIN_ACCESS_COOKIE = "shirts_admin_access";
+
 const unauthorized = (
   res: Response,
-  message = "Não autenticado."
+  message = "Não autenticado.",
 ) => {
   res.status(401).json({
     status: false,
@@ -21,24 +23,36 @@ const unauthorized = (
 export const authMiddleware: RequestHandler = async (
   req,
   res,
-  next
+  next,
 ) => {
   try {
     const authorization = req.headers.authorization;
 
-    if (!authorization) {
+    let token: string | undefined;
+    let autenticacaoPorCookie = false;
+
+    if (authorization) {
+      const match = authorization.match(/^Bearer\s+(.+)$/i);
+
+      if (!match) {
+        unauthorized(res, "Formato do token inválido.");
+        return;
+      }
+
+      token = match[1].trim();
+    } else {
+      const cookieToken = req.cookies?.[ADMIN_ACCESS_COOKIE];
+
+      if (typeof cookieToken === "string" && cookieToken) {
+        token = cookieToken;
+        autenticacaoPorCookie = true;
+      }
+    }
+
+    if (!token) {
       unauthorized(res, "Token de acesso não informado.");
       return;
     }
-
-    const match = authorization.match(/^Bearer\s+(.+)$/i);
-
-    if (!match) {
-      unauthorized(res, "Formato do token inválido.");
-      return;
-    }
-
-    const token = match[1].trim();
 
     let payload: TokenPayload;
 
@@ -48,7 +62,7 @@ export const authMiddleware: RequestHandler = async (
         jwtConfig.accessToken.secret,
         {
           algorithms: ["HS256"],
-        }
+        },
       ) as TokenPayload;
     } catch {
       unauthorized(res, "Token inválido ou expirado.");
@@ -66,7 +80,7 @@ export const authMiddleware: RequestHandler = async (
         "nome",
         "email",
         "tipo",
-        "status"
+        "status",
       )
       .where({ id: payload.sub })
       .whereNull("deleted_at")
@@ -74,6 +88,12 @@ export const authMiddleware: RequestHandler = async (
 
     if (!usuario || usuario.status !== "ATIVO") {
       unauthorized(res, "Usuário não encontrado ou inativo.");
+      return;
+    }
+
+    // Cookies administrativos não podem autenticar clientes.
+    if (autenticacaoPorCookie && usuario.tipo !== "ADMIN") {
+      unauthorized(res, "Acesso restrito a administradores.");
       return;
     }
 

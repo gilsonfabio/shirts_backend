@@ -26,6 +26,12 @@ const envSchema = z.object({
   CORS_ORIGIN: z.string().default("http://localhost:3000"),
 
   NOTIFICATION_ENCRYPTION_KEY: z.string().optional(),
+
+  CLOUDINARY_CLOUD_NAME: z.string().min(1),
+  CLOUDINARY_API_KEY: z.string().min(1),
+  CLOUDINARY_API_SECRET: z.string().min(1),
+  CLOUDINARY_FOLDER: z.string().default("shirts/produtos"),
+  CLOUDINARY_COLLECTIONS_FOLDER: z.string().default("shirts/colecoes"),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -57,6 +63,14 @@ export const env = {
     expiresIn: parsed.data.JWT_EXPIRES_IN,
     refreshSecret: parsed.data.JWT_REFRESH_SECRET,
     refreshExpiresIn: parsed.data.JWT_REFRESH_EXPIRES_IN,
+  },
+
+  cloudinary: {
+    cloudName: parsed.data.CLOUDINARY_CLOUD_NAME,
+    apiKey: parsed.data.CLOUDINARY_API_KEY,
+    apiSecret: parsed.data.CLOUDINARY_API_SECRET,
+    folder: parsed.data.CLOUDINARY_FOLDER,
+    collectionsFolder: parsed.data.CLOUDINARY_COLLECTIONS_FOLDER,
   },
 
   corsOrigin: parsed.data.CORS_ORIGIN,

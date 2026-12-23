@@ -1,12 +1,17 @@
-
 import type {
   Request,
   Response,
   NextFunction,
 } from "express";
 
+import multer from "multer";
+
 import { AuthError } from "../modules/auth/auth.service";
 import { CepServiceError } from "../modules/addresses/addresses.cep.service";
+
+// ==========================================
+// ERROR MIDDLEWARE
+// ==========================================
 
 export function errorMiddleware(
   error: Error,
@@ -29,7 +34,58 @@ export function errorMiddleware(
     return;
   }
 
-  // Erros conhecidos de autenticação
+  // ==========================================
+  // ERROS DO MULTER (UPLOAD DE ARQUIVOS)
+  // ==========================================
+
+  if (error instanceof multer.MulterError) {
+    if (error.code === "LIMIT_FILE_SIZE") {
+      res.status(413).json({
+        status: false,
+        message: "O arquivo enviado excede o tamanho máximo permitido.",
+      });
+      return;
+    }
+
+    if (error.code === "LIMIT_FILE_COUNT") {
+      res.status(400).json({
+        status: false,
+        message: "A quantidade de arquivos enviados excede o limite permitido.",
+      });
+      return;
+    }
+
+    if (error.code === "LIMIT_UNEXPECTED_FILE") {
+      res.status(400).json({
+        status: false,
+        message: "Campo de upload inválido ou quantidade de arquivos excedida.",
+      });
+      return;
+    }
+
+    if (
+      error.code === "LIMIT_FIELD_COUNT" ||
+      error.code === "LIMIT_FIELD_KEY" ||
+      error.code === "LIMIT_FIELD_VALUE"
+    ) {
+      res.status(400).json({
+        status: false,
+        message: "Os dados enviados no formulário excedem os limites permitidos.",
+      });
+      return;
+    }
+
+    res.status(400).json({
+      status: false,
+      message: "Não foi possível processar os arquivos enviados.",
+    });
+    return;
+  }
+
+  // ==========================================
+  // ERROS DE AUTENTICAÇÃO
+  // ==========================================
+
   if (error instanceof AuthError) {
     res.status(error.statusCode).json({
       status: false,
@@ -38,7 +94,10 @@ export function errorMiddleware(
     return;
   }
 
-  // Erros conhecidos da consulta de CEP
+  // ==========================================
+  // ERROS DA CONSULTA DE CEP
+  // ==========================================
+
   if (error instanceof CepServiceError) {
     res.status(error.statusCode).json({
       status: false,
@@ -47,7 +106,29 @@ export function errorMiddleware(
     return;
   }
 
-  // Recursos não encontrados
+  // ==========================================
+  // ERROS DE VALIDAÇÃO DE UPLOAD
+  // ==========================================
+
+  const uploadValidationErrors = [
+    "Nenhum arquivo foi enviado.",
+    "Formato de imagem não permitido.",
+    "O arquivo enviado não é uma imagem válida.",
+    "Informe o produto para realizar o upload das imagens.",
+  ];
+
+  if (uploadValidationErrors.includes(error.message)) {
+    res.status(400).json({
+      status: false,
+      message: error.message,
+    });
+    return;
+  }
+
+  // ==========================================
+  // RECURSOS NÃO ENCONTRADOS
+  // ==========================================
+
   const notFoundErrors = [
     "Endereço não encontrado.",
     "Usuário não encontrado.",
@@ -81,7 +162,10 @@ export function errorMiddleware(
     return;
   }
 
-  // Conflitos de cadastro e estado dos recursos
+  // ==========================================
+  // CONFLITOS DE CADASTRO E ESTADO DOS RECURSOS
+  // ==========================================
+
   const conflictErrors = [
     "Já existe um produto cadastrado com este slug.",
     "Já existe uma variação cadastrada com este SKU.",
@@ -130,33 +214,48 @@ export function errorMiddleware(
     return;
   }
 
-  // Regras de negócio dos produtos
+  // ==========================================
+  // REGRAS DE NEGÓCIO DOS PRODUTOS
+  // ==========================================
+
   const productBusinessErrors = [
     "O preço promocional deve ser menor que o preço original.",
     "A quantidade reservada não pode ser maior que a quantidade em estoque.",
   ];
 
-  // Regras de negócio das categorias
+  // ==========================================
+  // REGRAS DE NEGÓCIO DAS CATEGORIAS
+  // ==========================================
+
   const categoryBusinessErrors = [
     "Uma categoria não pode ser pai dela mesma.",
     "Não é permitido criar uma hierarquia circular de categorias.",
     "Não é possível excluir uma categoria que possui subcategorias ativas.",
   ];
 
-  // Regras de negócio dos relacionamentos
+  // ==========================================
+  // REGRAS DE NEGÓCIO DOS RELACIONAMENTOS
+  // ==========================================
+
   const productCategoryBusinessErrors = [
     "Um ou mais produtos não foram encontrados ou estão inativos.",
     "Uma ou mais categorias não foram encontradas ou estão inativas.",
   ];
 
-  // Regras de negócio das coleções
+  // ==========================================
+  // REGRAS DE NEGÓCIO DAS COLEÇÕES
+  // ==========================================
+
   const collectionBusinessErrors = [
     "A data de término deve ser posterior à data de início.",
     "A lista contém produtos duplicados.",
     "Um ou mais produtos não foram encontrados.",
   ];
 
-  // Regras de negócio do carrinho
+  // ==========================================
+  // REGRAS DE NEGÓCIO DO CARRINHO
+  // ==========================================
+
   const cartBusinessErrors = [
     "O preço da variação é inválido.",
     "Não foi possível determinar o preço da variação.",
@@ -185,15 +284,41 @@ export function errorMiddleware(
     return;
   }
 
+  // ==========================================
+  // ERROS DINÂMICOS DE NEGÓCIO
+  // ==========================================
 
-  if (/^Estoque insuficiente para o SKU .+\.$/.test(error.message) ||
-      /^Transição de status não permitida: .+ para .+\.$/.test(error.message) ||
-      /^O número máximo de parcelas permitido é \d+\.$/.test(error.message)) {
-    res.status(409).json({ status: false, message: error.message });
+  if (
+    /^Estoque insuficiente para o SKU .+\.$/.test(error.message) ||
+    /^Transição de status não permitida: .+ para .+\.$/.test(error.message) ||
+    /^O número máximo de parcelas permitido é \d+\.$/.test(error.message)
+  ) {
+    res.status(409).json({
+      status: false,
+      message: error.message,
+    });
     return;
   }
 
-  // Erros inesperados
+  // ==========================================
+  // ERROS DO CLOUDINARY
+  // ==========================================
+
+  if (
+    error.message.toLowerCase().includes("cloudinary") ||
+    error.message.toLowerCase().includes("upload failed")
+  ) {
+    res.status(502).json({
+      status: false,
+      message: "Não foi possível enviar a imagem para o serviço de armazenamento.",
+    });
+    return;
+  }
+
+  // ==========================================
+  // ERROS INESPERADOS
+  // ==========================================
+
   res.status(500).json({
     status: false,
     message: "Erro interno do servidor.",
